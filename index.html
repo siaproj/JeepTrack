@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#123c8c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="JeepTrack">
+<title>JeepTrack – Live Jeep Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+/* VOICE: a quick, street-smart commuter tool you can read at the kanto or inside a moving jeep
+   IDEA: the jeepney route signboard (yellow board, black condensed letters) over a live map
+   PICTURE: the map itself - numbered jeep markers with heading arrows, trails, the route line
+   COLOUR+TYPE: jeepney-body blue, signboard yellow, chrome greys, red only for trouble; Anton + Archivo
+   LAYOUT: phone = bar, signboard, map, jeep list; 900px+ = signboard and list on the left, map fills the right */
+:root{--bg:#fff;--ink:#121a2b;--mute:#5b6476;--line:#e3e6ec;--card:#f4f6f9;--blue:#123c8c;--yellow:#ffd23f;--red:#d7263d;--green:#178a4c;--amber:#b86e00;--focus:#ffb703}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1424;--ink:#e9edf6;--mute:#9aa5bb;--line:#26324c;--card:#152036;--green:#4ade80;--amber:#fbbf24;--red:#ff6b7a}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.top{display:flex;align-items:center;gap:10px;padding:8px max(14px,env(safe-area-inset-left)) 8px max(14px,env(safe-area-inset-left));padding-top:max(8px,env(safe-area-inset-top));background:var(--blue);color:#fff}
+.brand{display:flex;align-items:center;gap:8px;font:400 24px/1 Anton,Impact,sans-serif;letter-spacing:.02em}
+.live{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap}
+.live i{width:9px;height:9px;border-radius:50%;background:var(--yellow);flex:none}
+.live.ok i{background:#4ade80;animation:pulse 2s infinite}
+.live.bad i{background:#ff6b7a}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.7)}70%{box-shadow:0 0 0 8px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+.iconbtn{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:10px;background:rgba(255,255,255,.12);color:#fff}
+.iconbtn:hover{background:rgba(255,255,255,.22)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"board" "map" "list"}
+.boardwrap{grid-area:board;padding:14px 16px 10px}
+.board{background:var(--yellow);color:#111;border:3px solid #111;border-radius:8px;box-shadow:inset 0 0 0 3px var(--yellow),inset 0 0 0 5px #111;padding:10px 14px 8px;text-align:center;font:400 clamp(24px,6.5vw,34px)/1.05 Anton,Impact,sans-serif;text-transform:uppercase;letter-spacing:.02em;text-wrap:balance}
+.summary{margin:8px 2px 0;color:var(--mute);font-size:14px}
+.mapwrap{grid-area:map;position:relative;height:52vh;min-height:300px;background:var(--card)}
+#map{position:absolute;inset:0;z-index:0}
+.maptools{position:absolute;right:10px;bottom:22px;z-index:500;display:flex;flex-direction:column;gap:8px}
+.maptools button{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:0;border-radius:22px;background:#fff;color:#121a2b;font-weight:600;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.chip{position:absolute;left:10px;top:10px;z-index:500;display:flex;align-items:center;gap:8px;max-width:calc(100% - 70px);padding:6px 6px 6px 12px;border-radius:22px;background:var(--blue);color:#fff;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.chip button{width:32px;height:32px;border:0;border-radius:50%;background:rgba(255,255,255,.18);color:#fff}
+.maperr{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--mute)}
+.listwrap{grid-area:list;padding:6px 16px 28px}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;padding:12px 14px;border-radius:10px;background:var(--card);border-left:4px solid var(--yellow);font-size:14px}
+.banner button,.link{border:0;background:none;padding:6px 0;color:var(--blue);font-weight:700;text-decoration:underline}
+@media (prefers-color-scheme:dark){.banner button,.link{color:var(--yellow)}}
+.jeeps{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.jeep{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);text-align:left}
+.jeep:hover{border-color:var(--mute)}
+.jeep *{pointer-events:none}
+.jeep.sel{border-color:var(--blue);box-shadow:0 0 0 3px rgba(18,60,140,.18)}
+@media (prefers-color-scheme:dark){.jeep.sel{border-color:var(--yellow)}}
+.num{display:grid;place-items:center;width:46px;height:46px;border-radius:10px;background:var(--c);color:#fff;font:400 22px/1 Anton,Impact,sans-serif}
+.num.dim{background:#8a93a6}
+.jname{display:block;font-weight:800;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jname small{font-weight:400;color:var(--mute);font-size:14px;margin-left:6px}
+.st{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:14px}
+.st::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.st.moving{color:var(--green)}.st.stopped{color:var(--amber)}.st.nofix{color:var(--amber)}.st.off{color:var(--red)}
+.meta{display:block;color:var(--mute);font-size:13px}
+.err{display:block;color:var(--red);font-size:13px}
+.dist{text-align:right;white-space:nowrap}
+.dist b{display:block;font-size:18px}
+.dist small{color:var(--mute);font-size:13px}
+.empty{padding:22px;border:2px dashed var(--line);border-radius:12px;text-align:center;color:var(--mute)}
+.you{margin-top:14px;font-size:13px;color:var(--mute)}
+.jm-wrap{background:none;border:0}
+.jm{position:relative;width:36px;height:36px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.4);display:grid;place-items:center;color:#fff;font:700 13px/1 Archivo,sans-serif}
+.jm.off,.jm.nofix{background:#8a93a6}
+.jm.sel{box-shadow:0 0 0 4px var(--yellow),0 2px 8px rgba(0,0,0,.5)}
+.jm i{position:absolute;inset:-12px;pointer-events:none}
+.jm i::before{content:"";position:absolute;left:50%;top:0;transform:translateX(-50%);border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:9px solid var(--c)}
+.me{width:18px;height:18px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.25)}
+dialog{width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 40px);padding:0;border:0;border-radius:14px;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(8,14,30,.55)}
+.dlg{padding:20px}
+.dlg h2{margin:0 0 12px;font:400 28px/1.05 Anton,Impact,sans-serif;text-transform:uppercase}
+.dlg h3{margin:18px 0 8px;font-size:16px}
+fieldset{border:0;margin:0 0 12px;padding:0;display:grid;gap:6px}
+legend{font-weight:700;margin-bottom:6px}
+.radio{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:2px solid var(--line);border-radius:10px}
+.radio input{width:20px;height:20px}
+.field{display:grid;gap:4px;margin:0 0 12px;font-weight:600;font-size:14px}
+input[type=text],select{width:100%;min-height:44px;padding:8px 10px;border:2px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,1.1fr) 44px;gap:6px;margin-bottom:8px}
+.rm{border:2px solid var(--line);border-radius:8px;background:var(--bg)}
+.hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:18px}
+.btn{min-height:44px;padding:0 18px;border:2px solid var(--line);border-radius:10px;background:var(--bg);font-weight:700}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.ghost{margin-right:auto}
+@media (max-width:600px){.row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;padding-bottom:8px;border-bottom:1px solid var(--line)}.row [name=channel]{grid-column:1}.row [name=readKey]{grid-column:2}.row .rm{grid-row:1/3;grid-column:3}}
+@media (min-width:900px){
+  body{display:flex;flex-direction:column;height:100vh}
+  .layout{flex:1;grid-template-columns:400px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"board map" "list map";min-height:0}
+  .mapwrap{height:auto;min-height:0}
+  .listwrap{overflow-y:auto;border-right:1px solid var(--line)}
+  .boardwrap{border-right:1px solid var(--line)}
+}
+@media (prefers-reduced-motion:reduce){.live.ok i{animation:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="40" height="24" viewBox="0 0 48 28" aria-hidden="true"><rect x="2" y="3" width="24" height="4" rx="2" fill="#fff"/><path d="M4 8h29l7 6h4a2 2 0 0 1 2 2v4H2V10a2 2 0 0 1 2-2z" fill="#ffd23f"/><rect x="6" y="10" width="6" height="4" rx="1" fill="#123c8c"/><rect x="14" y="10" width="6" height="4" rx="1" fill="#123c8c"/><rect x="22" y="10" width="6" height="4" rx="1" fill="#123c8c"/><path d="M30 10h3l4.5 4H30z" fill="#123c8c"/><circle cx="11" cy="21" r="4" fill="#111" stroke="#fff" stroke-width="1.5"/><circle cx="37" cy="21" r="4" fill="#111" stroke="#fff" stroke-width="1.5"/></svg>
+    <span>JEEPTRACK</span>
+  </div>
+  <div class="live" id="live" role="status"><i></i><span id="liveText">Starting…</span></div>
+  <button class="iconbtn" id="btnSettings" aria-label="Settings" title="Settings">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+</header>
+
+<main class="layout">
+  <section class="boardwrap" aria-label="Route">
+    <div class="board" id="routeName">Baclaran – Lawton</div>
+    <p class="summary" id="summary">Loading jeeps…</p>
+  </section>
+
+  <section class="mapwrap" aria-label="Live map">
+    <div id="map"></div>
+    <div class="maperr" id="mapErr" hidden>The map couldn't load (no internet?). The jeep list still updates.</div>
+    <div class="chip" id="chip" hidden><span id="chipText"></span><button id="chipStop" aria-label="Stop following">✕</button></div>
+    <div class="maptools">
+      <button id="btnLocate" aria-label="Show my location">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>
+        <span>Near me</span>
+      </button>
+      <button id="btnFit" aria-label="Show all jeeps">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        <span>All jeeps</span>
+      </button>
+    </div>
+  </section>
+
+  <section class="listwrap" aria-label="Jeeps">
+    <div class="banner" id="banner" hidden></div>
+    <ul class="jeeps" id="jeepList"></ul>
+    <p class="you" id="you"></p>
+  </section>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <form class="dlg" id="form">
+    <h2 id="dlgTitle">Settings</h2>
+    <fieldset>
+      <legend>Where should the jeep positions come from?</legend>
+      <label class="radio"><input type="radio" name="source" value="thingspeak"> Live from my tracker (ThingSpeak)</label>
+      <label class="radio"><input type="radio" name="source" value="demo"> Demo – simulated jeeps on a sample route</label>
+    </fieldset>
+    <label class="field">Route name (shown on the signboard)
+      <input type="text" name="routeName" maxlength="60" autocomplete="off">
+    </label>
+    <label class="field">Check for new positions every
+      <select name="refreshSec"><option value="10">10 seconds</option><option value="15">15 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select>
+    </label>
+    <h3>Jeeps (one ThingSpeak channel per tracker)</h3>
+    <div id="rows"></div>
+    <button type="button" class="btn" id="addRow">+ Add jeep</button>
+    <p class="hint">Find the Channel ID on your ThingSpeak channel page. Leave the Read API Key empty if the channel is set to Public; otherwise copy it from the channel's “API Keys” tab.</p>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="resetCfg">Reset</button>
+      <button type="button" class="btn" id="cancelCfg">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+/* =====================================================================
+   SETUP: put your tracker's ThingSpeak channel here before you host the
+   app, so every commuter who opens the link sees your jeep right away.
+   (Users can still change it from the Settings button.)
+   ===================================================================== */
+const DEFAULT_CONFIG = {
+  source: 'demo',               // 'thingspeak' for your real tracker, 'demo' for simulated jeeps
+  routeName: 'Baclaran – Lawton',
+  refreshSec: 15,
+  routePath: [],                // optional: [[lat,lng],[lat,lng],...] to draw your real route
+  jeeps: [
+    // { name: 'Jeep 01', plate: 'ABC 1234', channel: '1234567', readKey: '' },
+  ]
+};
+
+const STORE = 'jeeptrack.config.v1';
+const COLORS = ['#d7263d', '#1d4ed8', '#0f8a5f', '#c76b00', '#7c3aed', '#0e7490'];
+const OFFLINE_AFTER_S = 120;   // no upload for 2 minutes = offline
+const CITY_SPEED_KMH = 12;     // used for arrival estimates when a jeep is stopped
+const DEMO_SPEEDUP = 5;
+const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Sample route for demo mode: Taft Avenue, Baclaran to Lawton (approximate)
+const DEMO_ROUTE = [[14.5343,120.9983],[14.5389,121.0004],[14.5477,120.9985],[14.5542,120.9972],[14.5633,120.9948],[14.5703,120.9916],[14.5764,120.9881],[14.5825,120.9846],[14.5927,120.9817]];
+const DEMO_JEEPS = [
+  { name: 'Jeep 01', plate: 'NXT 4821', start: .12, dir: 1, v: 22 },
+  { name: 'Jeep 02', plate: 'UVB 3176', start: .58, dir: -1, v: 17 },
+  { name: 'Jeep 03', plate: 'TJA 902', start: .86, dir: 1, v: 14 }
+];
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clone = o => JSON.parse(JSON.stringify(o));
+
+function loadConfig() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (saved && typeof saved === 'object') return Object.assign(clone(DEFAULT_CONFIG), saved);
+  } catch (e) { /* storage blocked: use defaults */ }
+  return clone(DEFAULT_CONFIG);
+}
+function saveConfig(c) { try { localStorage.setItem(STORE, JSON.stringify(c)); } catch (e) {} }
+
+let cfg = loadConfig();
+let jeeps = [];
+let selected = null, follow = false, me = null, meLayer = null, watchId = null;
+let pollTimer = null, demoTimer = null, lastRefresh = 0, liveOk = null, firstFit = true;
+let map = null, routeLayer = null;
+const layers = {};
+
+/* ---------- geometry ---------- */
+const rad = d => d * Math.PI / 180;
+function dist(a, b) {
+  const dLat = rad(b[0] - a[0]), dLng = rad(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+  const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+function measure(path) { const c = [0]; for (let i = 1; i < path.length; i++) c.push(c[i - 1] + dist(path[i - 1], path[i])); return c; }
+function pointAt(path, cum, s) {
+  s = Math.max(0, Math.min(cum[cum.length - 1], s));
+  let i = 1; while (i < cum.length - 1 && cum[i] < s) i++;
+  const seg = (cum[i] - cum[i - 1]) || 1, t = (s - cum[i - 1]) / seg, a = path[i - 1], b = path[i];
+  return { pos: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], brg: bearing(a, b) };
+}
+const demoCum = measure(DEMO_ROUTE);
+
+/* ---------- formatting ---------- */
+function ago(t) {
+  if (!t) return 'never';
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return s + ' s ago';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return new Date(t).toLocaleDateString();
+}
+function fmtDist(m) { return m < 150 ? 'Nearby' : m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1) + ' km'; }
+const pad = n => String(n).padStart(2, '0');
+
+function statusOf(j) {
+  if (!j.lastSeen) return { key: 'off', label: j.error ? 'Not connected' : 'No data yet' };
+  if ((Date.now() - j.lastSeen) / 1000 > OFFLINE_AFTER_S) return { key: 'off', label: 'Offline' };
+  if (!j.fix) return { key: 'nofix', label: 'No GPS fix' };
+  if ((j.speed || 0) >= 3) return { key: 'moving', label: 'Moving · ' + Math.round(j.speed) + ' km/h' };
+  return { key: 'stopped', label: 'Stopped' };
+}
+
+/* ---------- demo data ---------- */
+function demoInit() {
+  const total = demoCum[demoCum.length - 1];
+  jeeps = DEMO_JEEPS.map((d, i) => ({ id: i, name: d.name, plate: d.plate, color: COLORS[i % COLORS.length], s: d.start * total, dir: d.dir, v: d.v, speed: d.v, stop: 0, trail: [], fix: true, sats: 7 + i }));
+  demoStep(0);
+}
+function demoStep(dt) {
+  const total = demoCum[demoCum.length - 1], now = Date.now();
+  for (const j of jeeps) {
+    if (j.stop > 0) { j.stop -= dt; j.speed = 0; }
+    else if (dt > 0) {
+      j.speed = Math.max(5, j.v * (0.7 + Math.random() * 0.6));
+      j.s += j.dir * j.speed / 3.6 * dt;
+      if (j.s >= total || j.s <= 0) { j.s = Math.max(0, Math.min(total, j.s)); j.dir *= -1; j.stop = 60; j.speed = 0; }
+      else if (Math.random() < 0.07) { j.stop = 20 + Math.random() * 30; j.speed = 0; }
+    }
+    const p = pointAt(DEMO_ROUTE, demoCum, j.s);
+    j.lat = p.pos[0]; j.lng = p.pos[1];
+    j.course = (p.brg + (j.dir < 0 ? 180 : 0)) % 360;
+    j.lastSeen = now;
+    j.trail.push([j.lat, j.lng]); if (j.trail.length > 20) j.trail.shift();
+  }
+  lastRefresh = now; liveOk = true;
+  render();
+}
+
+/* ---------- live data (ThingSpeak) ----------
+   field1 lat, field2 lng, field3 speed km/h, field4 heading, field5 satellites, field6 fix (1/0) */
+function liveInit() {
+  jeeps = (cfg.jeeps || []).filter(c => String(c.channel || '').trim()).map((c, i) => ({
+    id: i, name: c.name || 'Jeep ' + pad(i + 1), plate: c.plate || '',
+    channel: String(c.channel).trim(), readKey: String(c.readKey || '').trim(),
+    color: COLORS[i % COLORS.length], trail: [], fix: false, lastSeen: 0, error: ''
+  }));
+}
+async function fetchJeep(j) {
+  const q = new URLSearchParams({ results: '30' });
+  if (j.readKey) q.set('api_key', j.readKey);
+  try {
+    const r = await fetch('https://api.thingspeak.com/channels/' + encodeURIComponent(j.channel) + '/feeds.json?' + q, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? 'Channel ' + j.channel + ' not found' : (r.status === 400 || r.status === 401) ? 'Private channel: add its Read API Key in Settings' : 'ThingSpeak error ' + r.status);
+    const data = await r.json();
+    if (!data || !Array.isArray(data.feeds)) throw new Error('No access: make the channel Public or add its Read API Key');
+    const rows = data.feeds.map(f => ({ t: Date.parse(f.created_at), lat: parseFloat(f.field1), lng: parseFloat(f.field2), spd: parseFloat(f.field3), crs: parseFloat(f.field4), sats: parseInt(f.field5, 10), fix: f.field6 }));
+    const last = rows[rows.length - 1];
+    const ok = p => isFinite(p.lat) && isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180 && !(p.lat === 0 && p.lng === 0);
+    const pos = rows.filter(ok);
+    j.error = '';
+    j.lastSeen = last ? last.t : 0;
+    j.fix = !!last && last.fix !== '0' && ok(last);
+    j.sats = last && isFinite(last.sats) ? last.sats : null;
+    if (pos.length) {
+      const p = pos[pos.length - 1];
+      j.lat = p.lat; j.lng = p.lng; j.lastFix = p.t;
+      j.speed = isFinite(p.spd) ? p.spd : 0; j.course = isFinite(p.crs) ? p.crs : 0;
+      j.trail = pos.slice(-20).map(x => [x.lat, x.lng]);
+    }
+    if (!rows.length) j.error = 'Channel is empty: the tracker has not uploaded yet';
+    return true;
+  } catch (e) {
+    j.error = e instanceof TypeError ? "Can't reach ThingSpeak – check your internet" : e.message;
+    return false;
+  }
+}
+async function pollLive() {
+  if (!jeeps.length) { liveOk = null; render(); return; }
+  const res = await Promise.all(jeeps.map(fetchJeep));
+  lastRefresh = Date.now();
+  liveOk = res.some(Boolean);
+  render();
+}
+
+/* ---------- map ---------- */
+function initMap() {
+  if (!window.L) { $('#mapErr').hidden = false; return; }
+  map = L.map('map', { zoomControl: true }).setView([14.5995, 120.9842], 13);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  map.on('dragstart', () => { if (follow) { follow = false; renderChip(); } });
+}
+function drawRoute() {
+  if (!map) return;
+  if (routeLayer) { routeLayer.remove(); routeLayer = null; }
+  const path = cfg.source === 'demo' ? DEMO_ROUTE : (Array.isArray(cfg.routePath) ? cfg.routePath : []);
+  if (path.length > 1) routeLayer = L.polyline(path, { color: '#123c8c', weight: 7, opacity: .3, lineCap: 'round' }).addTo(map);
+}
+function clearLayers() {
+  for (const id in layers) { layers[id].m.remove(); layers[id].t.remove(); delete layers[id]; }
+}
+function markerHtml(j, st, idx) {
+  const arrow = st.key === 'moving' ? '<i style="transform:rotate(' + Math.round(j.course || 0) + 'deg)"></i>' : '';
+  return '<div class="jm ' + st.key + (selected === j.id ? ' sel' : '') + '" style="--c:' + j.color + '"><span>' + pad(idx + 1) + '</span>' + arrow + '</div>';
+}
+function glide(m, to) {
+  const from = m.getLatLng();
+  if (reduceMotion || (from.lat === to[0] && from.lng === to[1])) { m.setLatLng(to); return; }
+  cancelAnimationFrame(m._raf);
+  const t0 = performance.now(), dur = 900;
+  const step = now => {
+    const k = Math.min(1, (now - t0) / dur), e = k < .5 ? 2 * k * k : 1 - ((2 - 2 * k) ** 2) / 2;
+    m.setLatLng([from.lat + (to[0] - from.lat) * e, from.lng + (to[1] - from.lng) * e]);
+    if (k < 1) m._raf = requestAnimationFrame(step);
+  };
+  m._raf = requestAnimationFrame(step);
+}
+function updateMarkers() {
+  if (!map) return;
+  jeeps.forEach((j, idx) => {
+    if (!isFinite(j.lat)) return;
+    const icon = L.divIcon({ className: 'jm-wrap', html: markerHtml(j, statusOf(j), idx), iconSize: [36, 36], iconAnchor: [18, 18] });
+    const ly = layers[j.id];
+    if (!ly) {
+      const m = L.marker([j.lat, j.lng], { icon, title: j.name, keyboard: true }).addTo(map);
+      m.on('click', () => select(j.id));
+      const t = L.polyline(j.trail, { color: j.color, weight: 3, opacity: .6, dashArray: '2 7', lineCap: 'round' }).addTo(map);
+      layers[j.id] = { m, t };
+    } else {
+      ly.m.setIcon(icon);
+      glide(ly.m, [j.lat, j.lng]);
+      ly.t.setLatLngs(j.trail);
+    }
+  });
+}
+function fitAll() {
+  if (!map) return;
+  const pts = jeeps.filter(j => isFinite(j.lat)).map(j => [j.lat, j.lng]);
+  if (me) pts.push(me);
+  if (routeLayer) routeLayer.getLatLngs().forEach(p => pts.push([p.lat, p.lng]));
+  if (pts.length === 1) map.setView(pts[0], 16);
+  else if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+}
+function select(id) {
+  selected = selected === id ? null : id;
+  follow = selected !== null;
+  const j = jeeps.find(x => x.id === selected);
+  if (map && j && isFinite(j.lat)) map.flyTo([j.lat, j.lng], Math.max(map.getZoom(), 16), { duration: reduceMotion ? 0 : .8 });
+  render();
+}
+function renderChip() {
+  const j = jeeps.find(x => x.id === selected);
+  $('#chip').hidden = !(j && follow && map);
+  if (j) $('#chipText').textContent = 'Following ' + j.name;
+}
+
+/* ---------- list + header ---------- */
+function renderList() {
+  const rows = jeeps.map(j => ({ j, st: statusOf(j), d: me && isFinite(j.lat) ? dist(me, [j.lat, j.lng]) : null }));
+  if (me) rows.sort((a, b) => (a.d == null ? 1e12 : a.d) - (b.d == null ? 1e12 : b.d));
+  const list = $('#jeepList');
+  if (!rows.length) {
+    list.dataset.order = '';
+    list.innerHTML = '<li class="empty">No jeeps yet. Open <button class="link" data-open-settings>Settings</button> and add your tracker\'s ThingSpeak channel.</li>';
+  } else {
+    const items = rows.map(({ j, st, d }) => {
+      const idx = jeeps.indexOf(j);
+      const eta = d == null ? '' : '<span class="dist"><b>' + fmtDist(d) + '</b>' + (d >= 150 ? '<small>~' + Math.max(1, Math.round(d / 1000 / Math.max(j.speed || 0, CITY_SPEED_KMH) * 60)) + ' min</small>' : '') + '</span>';
+      const sats = j.sats != null ? ' · ' + esc(j.sats) + ' satellites' : '';
+      const inner = '<span class="num' + (st.key === 'off' || st.key === 'nofix' ? ' dim' : '') + '" style="--c:' + j.color + '">' + pad(idx + 1) + '</span>' +
+        '<span><span class="jname">' + esc(j.name) + (j.plate ? '<small>' + esc(j.plate) + '</small>' : '') + '</span>' +
+        '<span class="st ' + st.key + '">' + esc(st.label) + '</span>' +
+        '<span class="meta">Updated ' + ago(j.lastSeen) + sats + '</span>' +
+        (j.error ? '<span class="err">' + esc(j.error) + '</span>' : '') + '</span>' + eta;
+      return { id: j.id, sel: selected === j.id, inner };
+    });
+    const order = items.map(it => it.id).join(',');
+    const buttons = [...list.querySelectorAll('button.jeep')];
+    if (list.dataset.order === order && buttons.length === items.length) {
+      // keep the same buttons so a tap is never lost while the list refreshes
+      items.forEach((it, i) => {
+        const b = buttons[i];
+        b.classList.toggle('sel', it.sel);
+        b.setAttribute('aria-pressed', String(it.sel));
+        if (b._inner !== it.inner) { b.innerHTML = it.inner; b._inner = it.inner; }
+      });
+    } else {
+      list.innerHTML = items.map(it => '<li><button class="jeep' + (it.sel ? ' sel' : '') + '" data-id="' + it.id + '" aria-pressed="' + it.sel + '">' + it.inner + '</button></li>').join('');
+      list.querySelectorAll('button.jeep').forEach((b, i) => { b._inner = items[i].inner; });
+      list.dataset.order = order;
+    }
+  }
+  const live = jeeps.filter(j => statusOf(j).key !== 'off').length, moving = jeeps.filter(j => statusOf(j).key === 'moving').length;
+  $('#summary').textContent = jeeps.length ? live + ' of ' + jeeps.length + ' jeep' + (jeeps.length > 1 ? 's' : '') + ' online · ' + moving + ' moving' : 'No trackers added yet';
+  $('#routeName').textContent = (cfg.source === 'demo' ? 'Baclaran – Lawton' : (cfg.routeName || 'My jeep route'));
+  renderLive();
+  renderChip();
+}
+function renderLive() {
+  const el = $('#live'), tx = $('#liveText');
+  el.className = 'live';
+  if (cfg.source === 'demo') { el.classList.add('ok'); tx.textContent = 'Demo · simulated'; return; }
+  if (!jeeps.length) { tx.textContent = 'No tracker added'; return; }
+  if (liveOk === null) { tx.textContent = 'Connecting…'; return; }
+  if (!liveOk) { el.classList.add('bad'); tx.textContent = "Can't reach ThingSpeak"; return; }
+  el.classList.add('ok'); tx.textContent = 'Live · checked ' + ago(lastRefresh);
+}
+function renderBanner() {
+  const b = $('#banner');
+  if (cfg.source === 'demo') {
+    b.innerHTML = '<span>Sample jeeps on a sample route, sped up ' + DEMO_SPEEDUP + '×. To track your real jeep, add your ThingSpeak channel.</span><button data-open-settings>Open settings</button>';
+    b.hidden = false;
+  } else if (!jeeps.length) {
+    b.innerHTML = '<span>Live mode is on, but no tracker is added yet.</span><button data-open-settings>Add a jeep</button>';
+    b.hidden = false;
+  } else b.hidden = true;
+  const you = $('#you');
+  you.textContent = me ? 'Sorted by distance from you. Arrival times are straight-line estimates.' : '';
+}
+function render() {
+  updateMarkers();
+  renderList();
+  if (firstFit && jeeps.some(j => isFinite(j.lat))) { firstFit = false; fitAll(); }
+  if (follow && map) {
+    const j = jeeps.find(x => x.id === selected);
+    if (j && isFinite(j.lat)) map.panTo([j.lat, j.lng], { animate: !reduceMotion });
+  }
+}
+
+/* ---------- my location ---------- */
+function locate() {
+  const you = $('#you');
+  if (!navigator.geolocation) { you.textContent = 'This browser cannot share your location.'; return; }
+  if (watchId !== null) { if (me) fitAll(); return; }
+  you.textContent = 'Finding your location…';
+  let first = true;
+  watchId = navigator.geolocation.watchPosition(p => {
+    me = [p.coords.latitude, p.coords.longitude];
+    if (map) {
+      if (!meLayer) meLayer = L.marker(me, { icon: L.divIcon({ className: 'jm-wrap', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), title: 'You', zIndexOffset: -100 }).addTo(map);
+      else meLayer.setLatLng(me);
+    }
+    if (first) { first = false; follow = false; fitAll(); }
+    renderBanner(); renderList();
+  }, err => {
+    watchId = null;
+    you.textContent = err.code === 1 ? 'Location permission was denied. Allow it in your browser to see distances.' : "Couldn't get your location. Open the app from an https:// link and try again.";
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+
+/* ---------- settings ---------- */
+const dlg = $('#dlg'), form = $('#form');
+function rowEl(c) {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = '<input type="text" name="name" placeholder="Name" aria-label="Jeep name" maxlength="30">' +
+    '<input type="text" name="plate" placeholder="Plate no." aria-label="Plate number" maxlength="12">' +
+    '<input type="text" name="channel" placeholder="Channel ID" aria-label="ThingSpeak channel ID" inputmode="numeric" maxlength="12">' +
+    '<input type="text" name="readKey" placeholder="Read API Key (if private)" aria-label="Read API Key" maxlength="20" autocapitalize="characters">' +
+    '<button type="button" class="rm" aria-label="Remove this jeep">✕</button>';
+  ['name', 'plate', 'channel', 'readKey'].forEach(k => { d.querySelector('[name=' + k + ']').value = c[k] || ''; });
+  d.querySelector('.rm').addEventListener('click', () => d.remove());
+  return d;
+}
+function fillForm(c) {
+  form.querySelectorAll('[name=source]').forEach(r => { r.checked = r.value === c.source; });
+  form.routeName.value = c.routeName || '';
+  form.refreshSec.value = String(c.refreshSec || 15);
+  const rows = $('#rows'); rows.innerHTML = '';
+  (c.jeeps && c.jeeps.length ? c.jeeps : [{}]).forEach(j => rows.appendChild(rowEl(j)));
+}
+function openSettings() {
+  fillForm(cfg);
+  if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+}
+function closeSettings() { if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open'); }
+form.addEventListener('submit', e => {
+  e.preventDefault();
+  const src = form.querySelector('[name=source]:checked');
+  const list = [...document.querySelectorAll('#rows .row')].map(r => ({
+    name: r.querySelector('[name=name]').value.trim(), plate: r.querySelector('[name=plate]').value.trim(),
+    channel: r.querySelector('[name=channel]').value.replace(/\D/g, ''), readKey: r.querySelector('[name=readKey]').value.trim()
+  })).filter(j => j.channel);
+  cfg = Object.assign({}, cfg, { source: src ? src.value : 'demo', routeName: form.routeName.value.trim(), refreshSec: +form.refreshSec.value || 15, jeeps: list });
+  saveConfig(cfg);
+  closeSettings();
+  start();
+});
+$('#addRow').addEventListener('click', () => $('#rows').appendChild(rowEl({})));
+$('#cancelCfg').addEventListener('click', closeSettings);
+$('#resetCfg').addEventListener('click', () => { try { localStorage.removeItem(STORE); } catch (e) {} fillForm(DEFAULT_CONFIG); });
+$('#btnSettings').addEventListener('click', openSettings);
+document.addEventListener('click', e => { if (e.target.closest('[data-open-settings]')) openSettings(); });
+$('#jeepList').addEventListener('click', e => { const b = e.target.closest('button.jeep'); if (b) select(+b.dataset.id); });
+$('#btnLocate').addEventListener('click', locate);
+$('#btnFit').addEventListener('click', () => { follow = false; selected = null; render(); fitAll(); });
+$('#chipStop').addEventListener('click', () => { follow = false; renderChip(); });
+
+/* ---------- start ---------- */
+function start() {
+  clearInterval(pollTimer); clearInterval(demoTimer);
+  clearLayers(); firstFit = true; selected = null; follow = false; liveOk = null;
+  drawRoute();
+  if (cfg.source === 'demo') {
+    demoInit();
+    demoTimer = setInterval(() => demoStep(3 * DEMO_SPEEDUP), 3000);
+  } else {
+    liveInit();
+    renderBanner(); render();
+    pollLive();
+    pollTimer = setInterval(pollLive, Math.max(10, +cfg.refreshSec || 15) * 1000);
+  }
+  renderBanner();
+  if (map && !jeeps.some(j => isFinite(j.lat)) && routeLayer) map.fitBounds(routeLayer.getBounds(), { padding: [30, 30] });
+}
+
+try { initMap(); } catch (e) { map = null; $('#mapErr').hidden = false; }
+start();
+setInterval(renderList, 1000);
+}
+</script>
+</body>
+</html>
